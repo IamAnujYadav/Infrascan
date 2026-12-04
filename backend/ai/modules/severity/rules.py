@@ -17,7 +17,9 @@ from ai.core.schemas import SeverityResult
 
 # ======================= RULES (provisional) =======================
 DETECTOR_CRACK_CLASSES = {"longitudinal_crack", "transverse_crack", "alligator_crack"}
-DETECTOR_EVIDENCE_CONF = 0.5     # a detector box counts as evidence only above this confidence
+DETECTOR_EVIDENCE_CONF = 0.5     # a detector crack box counts as evidence only above this confidence
+POTHOLE_EVIDENCE_CONF = 0.40     # NEW: pothole recall of the detector is low (0.43), so its bar is lower
+ALLIGATOR_MIN_CONF = 0.60        # NEW: alligator points (+20) need a stronger box (weak ones appear on plain walls)
 
 LENGTH_SCALE, LENGTH_MAX = 40, 25      # points per 1.0 of (length / image diagonal), max points
 DENSITY_SCALE, DENSITY_MAX = 7.5, 15   # points per 1% crack density
@@ -51,6 +53,13 @@ class Evidence:
     has_pothole: bool
 
 
+def _has_crack_pixels(geometry) -> bool:
+    """CHANGED: a geometry object for an EMPTY mask must not count as 'segmentation found a crack'."""
+    if geometry is None:
+        return False
+    return getattr(geometry, "length", 0) > 0 or getattr(geometry, "density_percent", 0) > 0
+
+
 def collect_evidence(classification, detection, geometry) -> Evidence:
     """Combine the models. A crack counts as found if ANY model reports it,
     because no single model works on every kind of photo."""
@@ -63,18 +72,20 @@ def collect_evidence(classification, detection, geometry) -> Evidence:
 
     if detection is not None:
         for box in detection.boxes:
-            if box.confidence < DETECTOR_EVIDENCE_CONF:
+            is_pothole = box.class_name == "pothole"
+            if box.confidence < (POTHOLE_EVIDENCE_CONF if is_pothole else DETECTOR_EVIDENCE_CONF):
                 continue
             if box.class_name in DETECTOR_CRACK_CLASSES:
                 crack_boxes += 1
-            has_alligator = has_alligator or box.class_name == "alligator_crack"
-            has_pothole = has_pothole or box.class_name == "pothole"
+            if box.class_name == "alligator_crack" and box.confidence >= ALLIGATOR_MIN_CONF:
+                has_alligator = True
+            has_pothole = has_pothole or is_pothole
             if box.class_name not in damage_types:
                 damage_types.append(box.class_name)
         if crack_boxes:
             sources.append("detector")
 
-    if geometry is not None:
+    if _has_crack_pixels(geometry):
         sources.append("segmentation")
 
     crack_detected = len(sources) > 0
