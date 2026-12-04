@@ -19,6 +19,14 @@ class CrackDetector(BaseModule):
         self.model = YOLO(str(self.weights_path))
         self.class_names = self.model.names          # {0: 'longitudinal_crack', ...}
 
+    @staticmethod
+    def _choose_imgsz(image_rgb) -> int:
+        """Small photos work better at 640, big photos at 1024 (checked on test photos)."""
+        longer_side = max(image_rgb.shape[:2])
+        if longer_side <= config.DETECTOR_SMALL_SIDE:
+            return config.DETECTOR_IMGSZ_SMALL
+        return config.DETECTOR_IMGSZ_LARGE
+
     def predict(self, image_rgb, annotated_path=None) -> DetectionResult:
         """Find cracks / potholes. If annotated_path is given, the image with
         boxes drawn on it is saved there."""
@@ -26,7 +34,12 @@ class CrackDetector(BaseModule):
 
         # ultralytics expects OpenCV style images (BGR), ours is RGB
         image_bgr = np.ascontiguousarray(image_rgb[:, :, ::-1])
-        result = self.model(image_bgr, conf=config.DETECTOR_CONF, verbose=False)[0]
+        result = self.model(
+            image_bgr,
+            imgsz=self._choose_imgsz(image_rgb),     # CHANGED: was the default 640 for every image
+            conf=config.DETECTOR_CONF,
+            verbose=False,
+        )[0]
 
         boxes = []
         for b in result.boxes:
